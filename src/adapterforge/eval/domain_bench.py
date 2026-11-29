@@ -69,13 +69,21 @@ _RETRY_BACKOFF_S = 5.0
 
 
 def load_bench_cases(path: str | Path) -> list[dict[str, Any]]:
-    """Carga y valida estructuralmente los casos del benchmark."""
+    """Carga y valida estructuralmente los casos del benchmark.
+
+    El ``id`` se normaliza a texto: el modo ``--predictions`` indexa las
+    predicciones por ``str(id)``, así que un bench con ids numéricos
+    (``"id": 1``) no casaba ninguna y todos los casos salían como predicción
+    ausente con score 0.0. Con texto en los dos lados casan siempre; un ``1``
+    y un ``"1"`` en el mismo bench son un id duplicado.
+    """
     cases = read_jsonl(path)
     seen: set[str] = set()
     for index, case in enumerate(cases, start=1):
         for key in ("id", "task_type", "instruction", "input", "expected"):
             if key not in case:
                 raise ValueError(f"Caso #{index} sin clave obligatoria {key!r}")
+        case["id"] = str(case["id"])
         if case["task_type"] not in VALID_TASK_TYPES:
             raise ValueError(
                 f"Caso {case['id']}: task_type inválido {case['task_type']!r} "

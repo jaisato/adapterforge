@@ -188,3 +188,48 @@ def test_build_case_messages_shape():
     messages = build_case_messages(case)
     assert [m["role"] for m in messages] == ["system", "user"]
     assert "### Documento" in messages[1]["content"]
+
+
+def test_numeric_case_ids_match_offline_predictions(tmp_path):
+    """Las predicciones offline se indexan por str(id): un id numérico no casaba.
+
+    Todos los casos salían como predicción ausente (score 0.0) aunque el
+    fichero de predicciones trajera uno por caso.
+    """
+    from adapterforge.eval.domain_bench import main
+
+    bench = tmp_path / "bench.jsonl"
+    bench.write_text(
+        '{"id": 1, "task_type": "qa", "instruction": "i", "input": "d", "expected": "tres meses"}\n'
+        '{"id": 2, "task_type": "qa", "instruction": "i", "input": "d", "expected": "un año"}\n',
+        encoding="utf-8",
+    )
+    predictions = tmp_path / "preds.jsonl"
+    predictions.write_text(
+        '{"id": 1, "prediction": "tres meses"}\n{"id": 2, "prediction": "un año"}\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "out.json"
+
+    assert main(
+        ["--bench", str(bench), "--predictions", str(predictions), "--output", str(output)]
+    ) == 0
+
+    import json
+
+    results = json.loads(output.read_text(encoding="utf-8"))
+    assert results["missing_predictions"] == []
+    assert results["summary"]["overall"] == 1.0
+    assert [case["id"] for case in results["cases"]] == ["1", "2"]
+
+
+def test_an_int_and_a_string_id_are_the_same_case(tmp_path):
+    bench = tmp_path / "bench.jsonl"
+    bench.write_text(
+        '{"id": 1, "task_type": "qa", "instruction": "i", "input": "d", "expected": "a"}\n'
+        '{"id": "1", "task_type": "qa", "instruction": "i", "input": "d", "expected": "b"}\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="duplicado"):
+        load_bench_cases(bench)
