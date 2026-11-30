@@ -117,3 +117,18 @@ def test_without_private_an_existing_repo_keeps_its_visibility(
     names = _push_with_recording_api(tmp_path, monkeypatch, repo_root, private=False)
 
     assert "update_repo_settings" not in names
+
+
+def test_nothing_is_uploaded_if_the_repo_cannot_be_made_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_root: Path
+) -> None:
+    # Token sin permiso sobre los ajustes: el adapter no acaba en el repo público.
+    def _refuse(self: _RecordingApi, **kwargs: object) -> None:
+        raise PermissionError("403 Forbidden")
+
+    monkeypatch.setattr(_RecordingApi, "update_repo_settings", _refuse)
+
+    with pytest.raises(PermissionError):
+        _push_with_recording_api(tmp_path, monkeypatch, repo_root, private=True)
+
+    assert "upload_folder" not in [name for name, _ in _RecordingApi.calls]
