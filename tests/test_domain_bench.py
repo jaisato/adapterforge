@@ -233,3 +233,66 @@ def test_an_int_and_a_string_id_are_the_same_case(tmp_path):
 
     with pytest.raises(ValueError, match="duplicado"):
         load_bench_cases(bench)
+
+
+def _qa_bench(tmp_path, ids):
+    bench = tmp_path / "bench.jsonl"
+    bench.write_text(
+        "".join(
+            f'{{"id": {case_id}, "task_type": "qa", "instruction": "i", "input": "d", '
+            f'"expected": "respuesta {n}"}}\n'
+            for n, case_id in enumerate(ids)
+        ),
+        encoding="utf-8",
+    )
+    return bench
+
+
+@pytest.mark.parametrize(
+    ("bench_ids", "prediction_ids"),
+    [(["1", "2"], ["1.0", "2.0"]), (["1.0", "2.0"], ["1", "2"]), (["1", "2"], ['"1"', '"2"'])],
+)
+def test_integer_ids_match_whatever_their_json_spelling(tmp_path, bench_ids, prediction_ids):
+    """pandas exporta los enteros como ``1.0``: sigue siendo el caso 1."""
+    import json
+
+    from adapterforge.eval.domain_bench import main
+
+    bench = _qa_bench(tmp_path, bench_ids)
+    predictions = tmp_path / "preds.jsonl"
+    predictions.write_text(
+        "".join(
+            f'{{"id": {case_id}, "prediction": "respuesta {n}"}}\n'
+            for n, case_id in enumerate(prediction_ids)
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "out.json"
+
+    assert main(
+        ["--bench", str(bench), "--predictions", str(predictions), "--output", str(output)]
+    ) == 0
+
+    results = json.loads(output.read_text(encoding="utf-8"))
+    assert results["missing_predictions"] == []
+    assert results["summary"]["overall"] == 1.0
+
+
+def test_an_int_and_a_float_id_are_the_same_case(tmp_path):
+    with pytest.raises(ValueError, match="duplicado"):
+        load_bench_cases(_qa_bench(tmp_path, ["1", "1.0"]))
+
+
+def test_two_predictions_for_the_same_case_are_rejected(tmp_path):
+    """Antes ganaba la última línea, en silencio: el gate dependía del orden."""
+    from adapterforge.eval.domain_bench import main
+
+    bench = _qa_bench(tmp_path, ["1"])
+    predictions = tmp_path / "preds.jsonl"
+    predictions.write_text(
+        '{"id": 1, "prediction": "respuesta 0"}\n{"id": "1", "prediction": "otra cosa"}\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="duplicada para el caso 1"):
+        main(["--bench", str(bench), "--predictions", str(predictions)])
