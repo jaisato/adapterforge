@@ -68,14 +68,33 @@ _GENERATION_RETRIES = 3
 _RETRY_BACKOFF_S = 5.0
 
 
+def _case_id(value: Any) -> str:
+    """Id de caso como texto: ``1``, ``1.0`` y ``"1"`` son el mismo.
+
+    pandas exporta como float una columna de enteros en cuanto tiene un hueco,
+    y ``str(1.0)`` es ``"1.0"``: sin esto, ese fichero no casaba con el bench.
+    """
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value)
+
+
 def load_bench_cases(path: str | Path) -> list[dict[str, Any]]:
-    """Carga y valida estructuralmente los casos del benchmark."""
+    """Carga y valida estructuralmente los casos del benchmark.
+
+    El ``id`` se normaliza a texto: el modo ``--predictions`` indexa las
+    predicciones por ``str(id)``, así que un bench con ids numéricos
+    (``"id": 1``) no casaba ninguna y todos los casos salían como predicción
+    ausente con score 0.0. Con texto en los dos lados casan siempre; un ``1``
+    y un ``"1"`` en el mismo bench son un id duplicado (ver :func:`_case_id`).
+    """
     cases = read_jsonl(path)
     seen: set[str] = set()
     for index, case in enumerate(cases, start=1):
         for key in ("id", "task_type", "instruction", "input", "expected"):
             if key not in case:
                 raise ValueError(f"Caso #{index} sin clave obligatoria {key!r}")
+        case["id"] = _case_id(case["id"])
         if case["task_type"] not in VALID_TASK_TYPES:
             raise ValueError(
                 f"Caso {case['id']}: task_type inválido {case['task_type']!r} "
@@ -293,7 +312,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.predictions:
         records = read_jsonl(args.predictions)
-        offline_predictions = {str(r["id"]): str(r["prediction"]) for r in records}
+        offline_predictions: dict[str, str | list[str]] = {}
+        for record in records:
+            case_id = _case_id(record["id"])
+            # Dos predicciones para un caso: puntuar la última en silencio haría
+            # depender el gate del orden de las líneas.
+            if case_id in offline_predictions:
+                raise ValueError(f"Predicción duplicada para el caso {case_id}")
+            offline_predictions[case_id] = str(record["prediction"])
         model_label = f"predictions:{Path(args.predictions).name}"
         all_results = [run_bench(cases, offline_predictions, model_label=model_label)]
         if args.output_dir:

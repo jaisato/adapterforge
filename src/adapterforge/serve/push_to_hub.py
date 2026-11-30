@@ -127,6 +127,12 @@ def push(
 
     api = HfApi(token=resolved_token)
     api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
+    if private:
+        # ``create_repo(exist_ok=True)`` no toca la visibilidad de un repo que ya
+        # existe: con --private sobre uno público, el adapter se publicaba en él sin
+        # ningún aviso. Solo en esa dirección: sin --private (el valor por defecto)
+        # no se sabe si se quiere público y un repo privado se deja como está.
+        api.update_repo_settings(repo_id=repo_id, repo_type="model", private=True)
     api.upload_folder(
         folder_path=str(adapter_path),
         repo_id=repo_id,
@@ -156,7 +162,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Desaconsejado (queda en el historial y en `ps`): mejor HF_TOKEN o "
         "AF_HF_TOKEN en el entorno o en .env",
     )
-    parser.add_argument("--private", action="store_true")
+    parser.add_argument(
+        "--private",
+        action="store_true",
+        help="Repo privado; si ya existía y era público, pasa a privado antes de subir",
+    )
     args = parser.parse_args(argv)
 
     push(
