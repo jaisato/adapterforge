@@ -20,6 +20,16 @@ N_CTX = int(os.environ.get("AF_N_CTX", "2048"))
 MAX_TOKENS = 512
 # Margen por mensaje para los tokens de rol y separadores del chat template.
 _PER_MESSAGE_OVERHEAD = 8
+# Caracteres que se aceptan antes de tokenizar, en el mensaje y en la
+# conversación entera. Ningún texto real pasa de 16 caracteres por token de
+# media (el castellano jurídico ronda 4): lo que supera N_CTX * 16 caracteres
+# no cabría en la ventana de todos modos, así que se descarta sin tokenizarlo.
+MAX_INPUT_CHARS = N_CTX * 16
+
+TOO_LONG_REPLY = (
+    f"El texto es demasiado largo para esta demo en CPU (ventana de {N_CTX} "
+    "tokens). Prueba con un extracto más corto."
+)
 
 SYSTEM_PROMPT = (
     "Eres JurisTune, un asistente especializado en normativa española y de la "
@@ -104,6 +114,12 @@ def _fit_context(messages: list[dict], count_tokens, budget: int) -> list[dict]:
 
 def respond(message: str, history: list[dict]) -> str:
     """Genera la respuesta del adapter con el historial de la sesión."""
+    # Gradio no acota el tamaño de lo que llega por el endpoint público /chat:
+    # un mensaje o un historial de cientos de MB se tokenizaba entero -una lista
+    # de Python con un entero por token, y dentro de _MODEL_LOCK, con el resto
+    # de usuarios esperando- solo para descubrir que no cabía en N_CTX tokens.
+    if len(message) > MAX_INPUT_CHARS:
+        return TOO_LONG_REPLY
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     for turn in history:
         # El endpoint /chat es público: un historial con rol "system" enviado
@@ -111,6 +127,9 @@ def respond(message: str, history: list[dict]) -> str:
         if turn.get("role") in ("user", "assistant"):
             messages.append({"role": turn["role"], "content": _text(turn["content"])})
     messages.append({"role": "user", "content": message})
+    # El mismo recorte, contando caracteres y fuera del candado: lo que sigue
+    # solo tokeniza lo que podría caber en la ventana.
+    messages = _fit_context(messages, len, MAX_INPUT_CHARS)
     # El recorte también tokeniza con el modelo: va dentro del mismo turno.
     with _MODEL_LOCK:
         messages = _fit_context(messages, _count_tokens, N_CTX - MAX_TOKENS)
@@ -124,10 +143,7 @@ def respond(message: str, history: list[dict]) -> str:
             # Solo queda el mensaje actual y aun así no cabe en la ventana.
             if "context window" not in str(exc):
                 raise
-            return (
-                f"El texto es demasiado largo para esta demo en CPU (ventana de {N_CTX} "
-                "tokens). Prueba con un extracto más corto."
-            )
+            return TOO_LONG_REPLY
     return result["choices"][0]["message"]["content"]
 
 
