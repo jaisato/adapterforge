@@ -88,6 +88,53 @@ def test_cada_mensaje_se_tokeniza_una_sola_vez(space_app):
     assert len(recortado) < len(mensajes)
 
 
+def test_un_mensaje_enorme_se_rechaza_sin_tokenizarlo(space_app):
+    """Gradio no acota lo que llega por /chat: el texto que no puede caber en la
+    ventana no llega a tokenizarse (una lista con un entero por token, dentro del
+    candado del modelo)."""
+
+    def no_tokenizar(*args, **kwargs):
+        raise AssertionError("no debía tokenizarse")
+
+    space_app.llm.tokenize = no_tokenizar
+    space_app.llm.create_chat_completion = no_tokenizar
+
+    respuesta = space_app.respond("x" * (space_app.MAX_INPUT_CHARS + 1), [])
+
+    assert respuesta == space_app.TOO_LONG_REPLY
+
+
+def test_un_historial_enorme_se_recorta_por_caracteres_antes_de_tokenizar(space_app):
+    tokenizados = 0
+
+    def tokenizar(data, add_bos=False, special=True):
+        nonlocal tokenizados
+        tokenizados += len(data)
+        return data.split()
+
+    vistos: list[dict] = []
+
+    def generar(messages, **kwargs):
+        vistos.extend(messages)
+        return {"choices": [{"message": {"content": "respuesta"}}]}
+
+    space_app.llm.tokenize = tokenizar
+    space_app.llm.create_chat_completion = generar
+    # 2000 turnos de 1000 caracteres: 2 millones, muy por encima de la ventana.
+    historial = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": "palabra " * 125}
+        for i in range(2000)
+    ]
+
+    assert space_app.respond("pregunta final", historial) == "respuesta"
+    assert tokenizados <= space_app.MAX_INPUT_CHARS
+    # El recorte por caracteres conserva lo de siempre: system, turnos desde un
+    # user y el mensaje actual al final.
+    assert vistos[0]["role"] == "system"
+    assert vistos[1]["role"] == "user"
+    assert vistos[-1] == {"role": "user", "content": "pregunta final"}
+
+
 def test_las_respuestas_simultaneas_entran_de_una_en_una_en_el_modelo(space_app):
     """llama.cpp aborta el proceso si dos hilos usan a la vez el mismo contexto
     (``ggml_abort`` en ``set_rows``). Pasó en el Space: Gradio llama a ``respond``

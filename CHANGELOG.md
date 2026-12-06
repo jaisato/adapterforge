@@ -155,6 +155,12 @@ GGUF en `Jaisato/juristune-qwen3-4b-gguf`, que se publica aparte
   arrancar. `respond()` hace pasar las generaciones de una en una, y cada
   ejemplo se calcula la primera vez que alguien lo usa (`cache_mode="lazy"`)
   ([#25](https://github.com/jaisato/adapterforge/pull/25)).
+- La demo del Space tokenizaba enteros, dentro del candado del modelo, el
+  mensaje y el historial que llegan por el endpoint público `/chat`, que
+  Gradio no acota: unos cientos de MB bastaban para tener la CPU y la memoria
+  del Space ocupadas antes de descubrir que no cabían. Ahora un mensaje de
+  más de `N_CTX * 16` caracteres se rechaza sin tokenizar y el historial se
+  recorta antes por caracteres, con las mismas reglas que por tokens.
 - `data.synthesize` (online): la ventana que ve el teacher, y que se guarda
   como `input`, no incluía nunca el artículo 1: se pasaban a
   `compose_window` números de artículo en vez de índices.
